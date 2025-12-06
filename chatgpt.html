@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MiniGTA — Demo (inspirado en GTA: estilo top-down)</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0;font-family:Inter,Segoe UI,Roboto,Arial}
+    html,body,#game{height:100%}
+    body{display:flex;align-items:center;justify-content:center;background:#111;color:#ddd}
+    #container{width:1024px;max-width:calc(100% - 32px);height:576px;background:#222;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.7);overflow:hidden;position:relative}
+    canvas{display:block;background:linear-gradient(#6aa,#4b8);width:100%;height:100%}
+    #ui{position:absolute;left:12px;top:12px;color:#fff;font-size:13px;text-shadow:0 1px 0 rgba(0,0,0,.6)}
+    #controls{position:absolute;right:12px;top:12px;color:#fff;font-size:13px;text-align:right}
+    #message{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;color:#fff;font-size:14px;padding:8px 12px;background:rgba(0,0,0,.35);border-radius:6px}
+    .small{opacity:.85;font-size:12px}
+  </style>
+</head>
+<body>
+  <div id="container">
+    <canvas id="game" width="1024" height="576"></canvas>
+    <div id="ui">Vida: <span id="hp">100</span> &nbsp; | &nbsp; Dinero: $<span id="cash">0</span></div>
+    <div id="controls">WASD / Flechas: mover &nbsp; • &nbsp; E: entrar/salir vehículo &nbsp; • &nbsp; Click: disparar</div>
+    <div id="message">Mini demo top-down — abre el código para editar mapas, sprites y lógica.</div>
+  </div>
+
+<script>
+/*
+  MiniGTA — demo simple en un único archivo HTML.
+  Controles:
+    - WASD o flechas: mover (a pie) / conducir (con vehículo)
+    - E: entrar/salir del vehículo
+    - Click izquierdo: disparar (cuando vas a pie)
+
+  Nota: Esto es un proyecto educativo y NO contiene assets ni marcas de GTA reale.
+*/
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+let keys = {};
+let mouse = {x:0,y:0,down:false};
+
+// Simple tile map: 0 = calle, 1 = edificio / obstáculo
+const tileSize = 64;
+const cols = Math.ceil(W / tileSize)+4;
+const rows = Math.ceil(H / tileSize)+4;
+
+// generate a simple map with a park and some blocks
+let map = [];
+for(let y=0;y<rows;y++){
+  map[y]=[];
+  for(let x=0;x<cols;x++){
+    if(Math.random()<0.12) map[y][x]=1; else map[y][x]=0;
+  }
+}
+// carve a large road area
+for(let y=3;y<rows-3;y++){
+  for(let x=0;x<cols;x++) map[y][x]=0;
+}
+for(let x=3;x<cols-3;x++){
+  for(let y=0;y<rows;y++) map[y][x]=0;
+}
+// place a few big blocks
+for(let by=2;by<rows-2;by+=6){
+  for(let bx=2;bx<cols-2;bx+=8){
+    if(Math.random()<0.6){
+      for(let y=by;y<Math.min(rows-1,by+3);y++) for(let x=bx;x<Math.min(cols-1,bx+4);x++) map[y][x]=1;
+    }
+  }
+}
+
+function worldToCanvas(wx,wy,cam){
+  return {x: Math.round((wx - cam.x) + W/2), y: Math.round((wy - cam.y) + H/2)};
+}
+
+// Player (a pie)
+let player = {
+  x: W/2, y: H/2, w: 18, h: 22, speed: 2.2, hp: 100, cash: 0
+};
+
+// Vehicle
+let car = {
+  x: W/2 + 120, y: H/2 + 40, angle: 0, speed: 0, w: 28, h: 44, maxSpeed: 4.2, accel: 0.14, brake: 0.2, turnSpeed: 0.035
+};
+
+let inCar = false;
+
+let bullets = [];
+
+canvas.addEventListener('mousemove', e=>{
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = (e.clientX - rect.left);
+  mouse.y = (e.clientY - rect.top);
+});
+canvas.addEventListener('mousedown', e=>{ mouse.down = true; });
+canvas.addEventListener('mouseup', e=>{ mouse.down = false; });
+
+window.addEventListener('keydown', e=>{ keys[e.key.toLowerCase()] = true; if(e.key===' '){ e.preventDefault(); } });
+window.addEventListener('keyup', e=>{ keys[e.key.toLowerCase()] = false; });
+
+window.addEventListener('keypress', e=>{
+  if(e.key.toLowerCase()==='e'){
+    // toggle enter/exit if near
+    const dx = player.x - car.x, dy = player.y - car.y;
+    const dist = Math.hypot(dx,dy);
+    if(!inCar && dist < 60){ inCar = true; }
+    else if(inCar){ inCar = false; player.x = car.x + Math.cos(car.angle+Math.PI)*40; player.y = car.y + Math.sin(car.angle+Math.PI)*40; }
+  }
+});
+
+function tileAt(worldX, worldY){
+  const tx = Math.floor(worldX / tileSize) + Math.floor(cols/2) - Math.floor(W/(2*tileSize));
+  const ty = Math.floor(worldY / tileSize) + Math.floor(rows/2) - Math.floor(H/(2*tileSize));
+  if(ty<0||ty>=rows||tx<0||tx>=cols) return 1;
+  return map[ty][tx];
+}
+
+function collideWithMap(x,y,w,h){
+  // sample corners
+  const corners = [
+    {x:x-w/2, y:y-h/2},
+    {x:x+w/2, y:y-h/2},
+    {x:x-w/2, y:y+h/2},
+    {x:x+w/2, y:y+h/2}
+  ];
+  for(const c of corners){ if(tileAt(c.x,c.y)===1) return true; }
+  return false;
+}
+
+function update(){
+  // input
+  const up = keys['w']||keys['arrowup'];
+  const down = keys['s']||keys['arrowdown'];
+  const left = keys['a']||keys['arrowleft'];
+  const right = keys['d']||keys['arrowright'];
+
+  if(inCar){
+    // driving controls
+    if(up) car.speed += car.accel; else car.speed -= car.brake*0.5;
+    if(down) car.speed -= car.brake; 
+    car.speed = Math.max(-car.maxSpeed*0.6, Math.min(car.maxSpeed, car.speed));
+    if(left) car.angle -= car.turnSpeed * (car.speed / car.maxSpeed + 0.3);
+    if(right) car.angle += car.turnSpeed * (car.speed / car.maxSpeed + 0.3);
+    car.x += Math.cos(car.angle) * car.speed;
+    car.y += Math.sin(car.angle) * car.speed;
+    // collision simple
+    if(collideWithMap(car.x,car.y,car.w,car.h)){
+      car.x -= Math.cos(car.angle) * car.speed * 1.3;
+      car.y -= Math.sin(car.angle) * car.speed * 1.3;
+      car.speed *= -0.2;
+    }
+    // when in car, player follows
+    player.x = car.x - Math.cos(car.angle+Math.PI)*28;
+    player.y = car.y - Math.sin(car.angle+Math.PI)*28;
+  } else {
+    // walking
+    let vx = 0, vy = 0;
+    if(up) vy -= 1;
+    if(down) vy += 1;
+    if(left) vx -= 1;
+    if(right) vx += 1;
+    if(vx!==0||vy!==0){
+      const len = Math.hypot(vx,vy);
+      vx = vx/len * player.speed; vy = vy/len * player.speed;
+      const nx = player.x + vx, ny = player.y + vy;
+      if(!collideWithMap(nx,ny,player.w,player.h)){
+        player.x = nx; player.y = ny;
+      } else {
+        // try axis-separated movement
+        if(!collideWithMap(player.x + vx, player.y, player.w, player.h)) player.x += vx;
+        else if(!collideWithMap(player.x, player.y + vy, player.w, player.h)) player.y += vy;
+      }
+    }
+
+    // shooting
+    if(mouse.down){
+      if(bullets.length < 6) shoot();
+    }
+  }
+
+  // update bullets
+  for(let i=bullets.length-1;i>=0;i--){
+    const b = bullets[i];
+    b.x += Math.cos(b.a) * b.s; b.y += Math.sin(b.a) * b.s;
+    b.life -= 1;
+    if(b.life<=0 || tileAt(b.x,b.y)===1) bullets.splice(i,1);
+  }
+
+  // simple AI: move car randomly a bit
+  aiUpdate();
+}
+
+function shoot(){
+  const cam = getCamera();
+  const wx = player.x + (mouse.x - W/2);
+  const wy = player.y + (mouse.y - H/2);
+  const angle = Math.atan2(wy - player.y, wx - player.x);
+  bullets.push({x:player.x + Math.cos(angle)*18, y:player.y + Math.sin(angle)*18, a:angle, s:8, life:60});
+}
+
+let npcCar = {x: W/2 - 180, y: H/2 - 40, angle:0, speed: 1.4, targetTimer: 0};
+function aiUpdate(){
+  npcCar.targetTimer -= 1;
+  if(npcCar.targetTimer <= 0){ npcCar.targetTimer = 120 + Math.random()*240; npcCar.goal = {x: (Math.random()-0.5)*cols*tileSize*0.3 + W/2, y: (Math.random()-0.5)*rows*tileSize*0.3 + H/2}; }
+  if(npcCar.goal){
+    const dx = npcCar.goal.x - npcCar.x, dy = npcCar.goal.y - npcCar.y;
+    const a = Math.atan2(dy,dx);
+    npcCar.angle = a;
+    npcCar.x += Math.cos(a) * npcCar.speed;
+    npcCar.y += Math.sin(a) * npcCar.speed;
+    if(collideWithMap(npcCar.x,npcCar.y,28,44)){ npcCar.x -= Math.cos(a)*npcCar.speed*1.2; npcCar.y -= Math.sin(a)*npcCar.speed*1.2; npcCar.goal = null; }
+  }
+}
+
+function getCamera(){
+  // camera centered on player
+  return {x: player.x, y: player.y};
+}
+
+function draw(){
+  const cam = getCamera();
+  // clear
+  ctx.fillStyle = '#6aa'; ctx.fillRect(0,0,W,H);
+
+  // draw map tiles
+  const startCol = Math.floor((cam.x - W/2) / tileSize) - 1;
+  const startRow = Math.floor((cam.y - H/2) / tileSize) - 1;
+  const endCol = Math.floor((cam.x + W/2) / tileSize) + 1;
+  const endRow = Math.floor((cam.y + H/2) / tileSize) + 1;
+
+  for(let row = startRow; row<=endRow; row++){
+    for(let col = startCol; col<=endCol; col++){
+      const wx = col*tileSize; const wy = row*tileSize;
+      const tx = col - (Math.floor(cols/2) - Math.floor(W/(2*tileSize)));
+      const ty = row - (Math.floor(rows/2) - Math.floor(H/(2*tileSize)));
+      let t = 1;
+      if(ty>=0&&ty<rows&&tx>=0&&tx<cols) t = map[ty][tx];
+      const pos = worldToCanvas(wx,wy,cam);
+      if(t===0){
+        // road / grass variation
+        ctx.fillStyle = ( (col+row)%2===0 )? '#3b6b3b' : '#3f7a3f';
+        ctx.fillRect(pos.x, pos.y, tileSize, tileSize);
+        // road lanes
+        if(Math.random()<0.02){};
+      } else {
+        ctx.fillStyle = '#444';
+        ctx.fillRect(pos.x, pos.y, tileSize, tileSize);
+        // building windows
+        ctx.fillStyle = '#222'; ctx.fillRect(pos.x+6,pos.y+6,tileSize-12,tileSize-12);
+        for(let i=0;i<3;i++){ ctx.fillStyle = 'rgba(255,230,120,0.06)'; ctx.fillRect(pos.x+8, pos.y+8+i*12, tileSize-16, 8); }
+      }
+    }
+  }
+
+  // draw npc car
+  drawCar(npcCar, cam, '#b23');
+
+  // draw main car
+  drawCar(car, cam, inCar? '#0b6' : '#333');
+
+  // draw player
+  const ppos = worldToCanvas(player.x, player.y, cam);
+  // body
+  ctx.save();
+  ctx.translate(ppos.x, ppos.y);
+  ctx.fillStyle = '#ffd1a3';
+  ctx.beginPath(); ctx.ellipse(0,0,player.w/2,player.h/2,0,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+
+  // draw bullets
+  for(const b of bullets){ const bp = worldToCanvas(b.x,b.y,cam); ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(bp.x,bp.y,3,0,Math.PI*2); ctx.fill(); }
+
+  // HUD
+  document.getElementById('hp').textContent = Math.max(0,Math.round(player.hp));
+  document.getElementById('cash').textContent = Math.round(player.cash);
+}
+
+function drawCar(c, cam, color){
+  const p = worldToCanvas(c.x, c.y, cam);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(c.angle);
+  ctx.fillStyle = color;
+  ctx.fillRect(-c.w/2, -c.h/2, c.w, c.h);
+  // windows
+  ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(-c.w/2+4, -c.h/2+6, c.w-8, c.h/3);
+  ctx.restore();
+}
+
+// main loop
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+loop();
+
+</script>
+</body>
+</html>

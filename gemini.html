@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Mini GTA Web - Gemini Engine</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: bold;
+            background: rgba(0,0,0,0.5);
+            padding: 10px;
+            border-radius: 5px;
+            pointer-events: none;
+        }
+        #wanted {
+            color: yellow;
+            font-size: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <h1>GTA: Browser City</h1>
+        <p>Muévete con <b>W, A, S, D</b></p>
+        <p>Salud: 100% | Dinero: $0</p>
+        <div id="wanted">☆☆☆☆☆</div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'https://unpkg.com/three@0.126.0/build/three.module.js';
+
+        // 1. Configuración Básica (Escena, Cámara, Render)
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); // Cielo azul
+        scene.fog = new THREE.Fog(0x87CEEB, 10, 500);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true; // Sombras activadas
+        document.body.appendChild(renderer.domElement);
+
+        // 2. Iluminación
+        const ambientLight = new THREE.AmbientLight(0x404040, 0.8); // Luz ambiental suave
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+        dirLight.position.set(50, 100, 50);
+        dirLight.castShadow = true;
+        dirLight.shadow.camera.left = -50;
+        dirLight.shadow.camera.right = 50;
+        dirLight.shadow.camera.top = 50;
+        dirLight.shadow.camera.bottom = -50;
+        scene.add(dirLight);
+
+        // 3. El Suelo (La Calle)
+        const geometryGround = new THREE.PlaneGeometry(1000, 1000);
+        const materialGround = new THREE.MeshPhongMaterial({ color: 0x333333 }); // Asfalto gris oscuro
+        const ground = new THREE.Mesh(geometryGround, materialGround);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // 4. El Jugador (Representado por un cubo rojo - "El Coche/CJ")
+        const playerGeometry = new THREE.BoxGeometry(1, 2, 1);
+        const playerMaterial = new THREE.MeshPhongMaterial({ color: 0xff0000 }); // Rojo
+        const player = new THREE.Mesh(playerGeometry, playerMaterial);
+        player.position.y = 1;
+        player.castShadow = true;
+        scene.add(player);
+
+        // 5. Generar "La Ciudad" (Edificios aleatorios)
+        const buildings = [];
+        for (let i = 0; i < 150; i++) {
+            const h = Math.random() * 20 + 5; // Altura aleatoria
+            const w = Math.random() * 5 + 5;
+            const geo = new THREE.BoxGeometry(w, h, w);
+            const mat = new THREE.MeshPhongMaterial({ color: Math.random() * 0xffffff });
+            const building = new THREE.Mesh(geo, mat);
+            
+            // Posición aleatoria evitando el centro (donde apareces)
+            let posX = (Math.random() - 0.5) * 400;
+            let posZ = (Math.random() - 0.5) * 400;
+
+            // Zona segura en el centro
+            if(Math.abs(posX) < 10 && Math.abs(posZ) < 10) posX += 20;
+
+            building.position.set(posX, h / 2, posZ);
+            building.castShadow = true;
+            building.receiveShadow = true;
+            scene.add(building);
+            buildings.push(building); // Guardamos para colisiones futuras
+        }
+
+        // 6. Lógica de Movimiento y Cámara
+        const keys = { w: false, a: false, s: false, d: false };
+        const speed = 0.5;
+        const turnSpeed = 0.05;
+        let velocity = 0;
+
+        document.addEventListener('keydown', (e) => {
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) keys[key] = true;
+        });
+
+        document.addEventListener('keyup', (e) => {
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) keys[key] = false;
+        });
+
+        // Loop principal del juego
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Controles tipo "Tanque" (o coche)
+            if (keys.w) {
+                player.translateZ(-speed); // Avanzar
+            }
+            if (keys.s) {
+                player.translateZ(speed); // Retroceder
+            }
+            if (keys.a) {
+                player.rotation.y += turnSpeed; // Girar izquierda
+            }
+            if (keys.d) {
+                player.rotation.y -= turnSpeed; // Girar derecha
+            }
+
+            // Cámara sigue al jugador (Tercera persona)
+            // Calculamos la posición ideal de la cámara detrás del jugador
+            const relativeCameraOffset = new THREE.Vector3(0, 5, 10);
+            const cameraOffset = relativeCameraOffset.applyMatrix4(player.matrixWorld);
+
+            // Suavizado de cámara (Lerp)
+            camera.position.lerp(cameraOffset, 0.1);
+            camera.lookAt(player.position);
+
+            renderer.render(scene, camera);
+        }
+
+        // Ajustar pantalla si cambia tamaño
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>

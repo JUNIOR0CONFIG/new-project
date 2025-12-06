@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GTA San Andreas Web</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Pricedown', Arial, sans-serif;
+            background: #000;
+            overflow: hidden;
+        }
+        
+        #gameContainer {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+        }
+        
+        #gameCanvas {
+            display: block;
+            background: #2a5a3c;
+        }
+        
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            font-size: 18px;
+            text-shadow: 2px 2px 4px #000;
+            z-index: 10;
+        }
+        
+        .stat-bar {
+            background: rgba(0, 0, 0, 0.7);
+            padding: 8px 15px;
+            margin-bottom: 8px;
+            border-left: 4px solid #f90;
+            border-radius: 4px;
+        }
+        
+        .health-bar {
+            border-left-color: #e74c3c;
+        }
+        
+        .armor-bar {
+            border-left-color: #3498db;
+        }
+        
+        .money-bar {
+            border-left-color: #2ecc71;
+        }
+        
+        #mission {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.85);
+            padding: 15px 20px;
+            color: #fff;
+            border-left: 5px solid #f39c12;
+            max-width: 300px;
+            border-radius: 4px;
+        }
+        
+        #mission h3 {
+            color: #f39c12;
+            margin-bottom: 8px;
+            font-size: 20px;
+        }
+        
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 15px;
+            color: #fff;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        
+        #minimap {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 180px;
+            height: 180px;
+            background: rgba(0, 0, 0, 0.7);
+            border: 3px solid #f90;
+            border-radius: 8px;
+        }
+        
+        .notification {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            color: #f39c12;
+            padding: 20px 40px;
+            font-size: 24px;
+            border: 2px solid #f39c12;
+            border-radius: 8px;
+            animation: fadeInOut 3s;
+            z-index: 100;
+        }
+        
+        @keyframes fadeInOut {
+            0%, 100% { opacity: 0; }
+            10%, 90% { opacity: 1; }
+        }
+        
+        #wasted {
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(139, 0, 0, 0.8);
+            color: #fff;
+            font-size: 72px;
+            text-align: center;
+            line-height: 100vh;
+            z-index: 200;
+            animation: wastedAnim 2s;
+        }
+        
+        @keyframes wastedAnim {
+            0% { opacity: 0; transform: scale(2); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        
+        <div id="hud">
+            <div class="stat-bar health-bar">❤️ Salud: <span id="health">100</span></div>
+            <div class="stat-bar armor-bar">🛡️ Armadura: <span id="armor">50</span></div>
+            <div class="stat-bar money-bar">💰 Dinero: $<span id="money">0</span></div>
+            <div class="stat-bar">⭐ Estrellas: <span id="stars">0</span></div>
+        </div>
+        
+        <div id="mission">
+            <h3>MISIÓN ACTUAL</h3>
+            <p id="missionText">Encuentra un vehículo y conduce por Los Santos</p>
+        </div>
+        
+        <div id="controls">
+            <strong>CONTROLES:</strong><br>
+            WASD - Mover<br>
+            E - Entrar/Salir vehículo<br>
+            Espacio - Freno<br>
+            F - Disparar<br>
+            R - Reiniciar
+        </div>
+        
+        <canvas id="minimap"></canvas>
+        
+        <div id="wasted">WASTED</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const minimap = document.getElementById('minimap');
+        const minimapCtx = minimap.getContext('2d');
+        
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        
+        // Game state
+        const game = {
+            player: {
+                x: 400,
+                y: 300,
+                width: 20,
+                height: 20,
+                speed: 3,
+                angle: 0,
+                health: 100,
+                armor: 50,
+                money: 0,
+                wanted: 0,
+                inVehicle: false,
+                vehicle: null
+            },
+            camera: {
+                x: 0,
+                y: 0
+            },
+            keys: {},
+            vehicles: [],
+            buildings: [],
+            enemies: [],
+            bullets: [],
+            mission: {
+                active: true,
+                objective: 'drive',
+                progress: 0
+            }
+        };
+        
+        // Generate map
+        function generateMap() {
+            // Buildings
+            for (let i = 0; i < 50; i++) {
+                game.buildings.push({
+                    x: Math.random() * 3000,
+                    y: Math.random() * 3000,
+                    width: 60 + Math.random() * 100,
+                    height: 60 + Math.random() * 100,
+                    color: `hsl(${Math.random() * 60 + 180}, 30%, ${30 + Math.random() * 20}%)`
+                });
+            }
+            
+            // Vehicles
+            const vehicleTypes = [
+                { color: '#e74c3c', speed: 5, name: 'Infernus' },
+                { color: '#3498db', speed: 4, name: 'Sultan' },
+                { color: '#2ecc71', speed: 3.5, name: 'Greenwood' },
+                { color: '#f39c12', speed: 4.5, name: 'Bullet' }
+            ];
+            
+            for (let i = 0; i < 15; i++) {
+                const type = vehicleTypes[Math.floor(Math.random() * vehicleTypes.length)];
+                game.vehicles.push({
+                    x: Math.random() * 3000,
+                    y: Math.random() * 3000,
+                    width: 40,
+                    height: 70,
+                    angle: Math.random() * Math.PI * 2,
+                    color: type.color,
+                    speed: type.speed,
+                    name: type.name
+                });
+            }
+            
+            // Enemies
+            for (let i = 0; i < 10; i++) {
+                game.enemies.push({
+                    x: Math.random() * 3000,
+                    y: Math.random() * 3000,
+                    width: 20,
+                    height: 20,
+                    health: 50,
+                    angle: Math.random() * Math.PI * 2,
+                    alert: false
+                });
+            }
+        }
+        
+        // Input
+        window.addEventListener('keydown', e => {
+            game.keys[e.key.toLowerCase()] = true;
+            
+            if (e.key.toLowerCase() === 'e') {
+                toggleVehicle();
+            }
+            
+            if (e.key.toLowerCase() === 'f') {
+                shoot();
+            }
+            
+            if (e.key.toLowerCase() === 'r') {
+                location.reload();
+            }
+        });
+        
+        window.addEventListener('keyup', e => {
+            game.keys[e.key.toLowerCase()] = false;
+        });
+        
+        function toggleVehicle() {
+            if (!game.player.inVehicle) {
+                // Try to enter vehicle
+                for (let vehicle of game.vehicles) {
+                    const dx = vehicle.x - game.player.x;
+                    const dy = vehicle.y - game.player.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    
+                    if (dist < 60) {
+                        game.player.inVehicle = true;
+                        game.player.vehicle = vehicle;
+                        showNotification(`Has entrado en ${vehicle.name}`);
+                        return;
+                    }
+                }
+            } else {
+                // Exit vehicle
+                game.player.inVehicle = false;
+                game.player.vehicle = null;
+                showNotification('Has salido del vehículo');
+            }
+        }
+        
+        function shoot() {
+            const bulletSpeed = 8;
+            game.bullets.push({
+                x: game.player.x,
+                y: game.player.y,
+                dx: Math.cos(game.player.angle) * bulletSpeed,
+                dy: Math.sin(game.player.angle) * bulletSpeed,
+                life: 60
+            });
+        }
+        
+        function showNotification(text) {
+            const notif = document.createElement('div');
+            notif.className = 'notification';
+            notif.textContent = text;
+            document.body.appendChild(notif);
+            setTimeout(() => notif.remove(), 3000);
+        }
+        
+        // Update
+        function update() {
+            const entity = game.player.inVehicle ? game.player.vehicle : game.player;
+            const speed = game.player.inVehicle ? game.player.vehicle.speed : game.player.speed;
+            
+            // Movement
+            if (game.keys['w']) {
+                entity.x += Math.cos(entity.angle) * speed;
+                entity.y += Math.sin(entity.angle) * speed;
+            }
+            if (game.keys['s']) {
+                entity.x -= Math.cos(entity.angle) * speed * 0.5;
+                entity.y -= Math.sin(entity.angle) * speed * 0.5;
+            }
+            if (game.keys['a']) {
+                entity.angle -= 0.05;
+            }
+            if (game.keys['d']) {
+                entity.angle += 0.05;
+            }
+            
+            // Update player position if in vehicle
+            if (game.player.inVehicle) {
+                game.player.x = game.player.vehicle.x;
+                game.player.y = game.player.vehicle.y;
+                game.player.angle = game.player.vehicle.angle;
+            }
+            
+            // Camera follow
+            game.camera.x = game.player.x - canvas.width / 2;
+            game.camera.y = game.player.y - canvas.height / 2;
+            
+            // Update bullets
+            for (let i = game.bullets.length - 1; i >= 0; i--) {
+                const bullet = game.bullets[i];
+                bullet.x += bullet.dx;
+                bullet.y += bullet.dy;
+                bullet.life--;
+                
+                if (bullet.life <= 0) {
+                    game.bullets.splice(i, 1);
+                    continue;
+                }
+                
+                // Check enemy collision
+                for (let j = game.enemies.length - 1; j >= 0; j--) {
+                    const enemy = game.enemies[j];
+                    if (Math.abs(bullet.x - enemy.x) < 20 && Math.abs(bullet.y - enemy.y) < 20) {
+                        enemy.health -= 25;
+                        game.bullets.splice(i, 1);
+                        
+                        if (enemy.health <= 0) {
+                            game.enemies.splice(j, 1);
+                            game.player.money += 250;
+                            showNotification('+$250');
+                        }
+                        break;
+                    }
+                }
+            }
+            
+            // Update enemies
+            for (let enemy of game.enemies) {
+                const dx = game.player.x - enemy.x;
+                const dy = game.player.y - enemy.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                
+                if (dist < 300) {
+                    enemy.alert = true;
+                    enemy.angle = Math.atan2(dy, dx);
+                    enemy.x += Math.cos(enemy.angle) * 1.5;
+                    enemy.y += Math.sin(enemy.angle) * 1.5;
+                    
+                    if (dist < 30) {
+                        if (game.player.armor > 0) {
+                            game.player.armor -= 0.5;
+                        } else {
+                            game.player.health -= 0.5;
+                        }
+                    }
+                }
+            }
+            
+            // Check death
+            if (game.player.health <= 0) {
+                document.getElementById('wasted').style.display = 'block';
+                setTimeout(() => location.reload(), 3000);
+            }
+            
+            // Mission progress
+            if (game.mission.objective === 'drive' && game.player.inVehicle) {
+                game.mission.progress++;
+                if (game.mission.progress > 180) {
+                    game.player.money += 1000;
+                    showNotification('¡MISIÓN COMPLETADA! +$1000');
+                    game.mission.objective = 'eliminate';
+                    document.getElementById('missionText').textContent = 'Elimina a los enemigos (0/' + game.enemies.length + ')';
+                    game.mission.progress = 0;
+                }
+            }
+            
+            if (game.mission.objective === 'eliminate') {
+                const remaining = game.enemies.length;
+                document.getElementById('missionText').textContent = `Elimina a los enemigos (${10 - remaining}/10)`;
+                
+                if (remaining === 0) {
+                    showNotification('¡TODAS LAS MISIONES COMPLETADAS!');
+                    game.mission.active = false;
+                }
+            }
+        }
+        
+        // Draw
+        function draw() {
+            // Clear
+            ctx.fillStyle = '#2a5a3c';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw roads
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 80;
+            for (let i = 0; i < 3000; i += 300) {
+                ctx.beginPath();
+                ctx.moveTo(i - game.camera.x, 0 - game.camera.y);
+                ctx.lineTo(i - game.camera.x, 3000 - game.camera.y);
+                ctx.stroke();
+                
+                ctx.beginPath();
+                ctx.moveTo(0 - game.camera.x, i - game.camera.y);
+                ctx.lineTo(3000 - game.camera.x, i - game.camera.y);
+                ctx.stroke();
+            }
+            
+            // Draw buildings
+            for (let building of game.buildings) {
+                ctx.fillStyle = building.color;
+                ctx.fillRect(
+                    building.x - game.camera.x,
+                    building.y - game.camera.y,
+                    building.width,
+                    building.height
+                );
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(
+                    building.x - game.camera.x,
+                    building.y - game.camera.y,
+                    building.width,
+                    building.height
+                );
+            }
+            
+            // Draw vehicles
+            for (let vehicle of game.vehicles) {
+                if (vehicle === game.player.vehicle) continue;
+                
+                ctx.save();
+                ctx.translate(vehicle.x - game.camera.x, vehicle.y - game.camera.y);
+                ctx.rotate(vehicle.angle);
+                ctx.fillStyle = vehicle.color;
+                ctx.fillRect(-vehicle.width / 2, -vehicle.height / 2, vehicle.width, vehicle.height);
+                ctx.fillStyle = '#222';
+                ctx.fillRect(-vehicle.width / 2 + 5, -vehicle.height / 2 + 10, vehicle.width - 10, 15);
+                ctx.restore();
+            }
+            
+            // Draw enemies
+            for (let enemy of game.enemies) {
+                ctx.save();
+                ctx.translate(enemy.x - game.camera.x, enemy.y - game.camera.y);
+                ctx.rotate(enemy.angle);
+                ctx.fillStyle = enemy.alert ? '#e74c3c' : '#95a5a6';
+                ctx.fillRect(-10, -10, 20, 20);
+                ctx.fillStyle = '#000';
+                ctx.fillRect(-5, -12, 10, 5);
+                ctx.restore();
+                
+                // Health bar
+                if (enemy.health < 50) {
+                    ctx.fillStyle = '#e74c3c';
+                    ctx.fillRect(enemy.x - game.camera.x - 15, enemy.y - game.camera.y - 20, (enemy.health / 50) * 30, 3);
+                }
+            }
+            
+            // Draw player/vehicle
+            const entity = game.player.inVehicle ? game.player.vehicle : game.player;
+            ctx.save();
+            ctx.translate(entity.x - game.camera.x, entity.y - game.camera.y);
+            ctx.rotate(entity.angle);
+            
+            if (game.player.inVehicle) {
+                ctx.fillStyle = entity.color;
+                ctx.fillRect(-entity.width / 2, -entity.height / 2, entity.width, entity.height);
+                ctx.fillStyle = '#87CEEB';
+                ctx.fillRect(-entity.width / 2 + 5, -entity.height / 2 + 10, entity.width - 10, 15);
+            } else {
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(-10, -10, 20, 20);
+                ctx.fillStyle = '#000';
+                ctx.fillRect(-5, -12, 10, 5);
+            }
+            ctx.restore();
+            
+            // Draw bullets
+            ctx.fillStyle = '#ff0';
+            for (let bullet of game.bullets) {
+                ctx.beginPath();
+                ctx.arc(bullet.x - game.camera.x, bullet.y - game.camera.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            
+            // Draw minimap
+            minimapCtx.fillStyle = '#000';
+            minimapCtx.fillRect(0, 0, 180, 180);
+            
+            const scale = 180 / 3000;
+            minimapCtx.fillStyle = '#0f0';
+            minimapCtx.fillRect(game.player.x * scale - 2, game.player.y * scale - 2, 4, 4);
+            
+            minimapCtx.fillStyle = '#f00';
+            for (let enemy of game.enemies) {
+                minimapCtx.fillRect(enemy.x * scale - 1, enemy.y * scale - 1, 2, 2);
+            }
+            
+            // Update HUD
+            document.getElementById('health').textContent = Math.max(0, Math.round(game.player.health));
+            document.getElementById('armor').textContent = Math.max(0, Math.round(game.player.armor));
+            document.getElementById('money').textContent = game.player.money;
+            document.getElementById('stars').textContent = game.player.wanted;
+        }
+        
+        // Game loop
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // Start
+        generateMap();
+        gameLoop();
+        
+        // Resize
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+    </script>
+</body>
+</html>
